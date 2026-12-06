@@ -12,6 +12,8 @@ class FM_Audio_Note {
     FM_AudioTrack audioTrackOutsideLegato = null;   //for chords, an audio track is composed automatically
     int audioIntInLegato = -1;              //for single notes
     int audioIntOutsideLegato = -1;              //for single notes
+    int[] keysInLegato, durationsInLegato;          //the keys (-1 = pause) and ms durations behind audioTrackInLegato, for the SoundFont synth
+    int[] keysOutsideLegato, durationsOutsideLegato; //same for audioTrackOutsideLegato
     boolean NextPause;
 }
 
