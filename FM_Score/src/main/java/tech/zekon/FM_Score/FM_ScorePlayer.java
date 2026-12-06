@@ -5,6 +5,9 @@ import android.content.Context;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 public class FM_ScorePlayer {
     private static FM_ScorePlayer mInstance = null;
@@ -14,6 +17,13 @@ public class FM_ScorePlayer {
     /** Current live instrument: {@code -1} = piano (recorded samples); {@code 0..127} = a GM program via the SoundFont synth. */
     private volatile int instrumentProgram = -1;
     private FM_Synth synth;
+    /** Releases the keys of chords played on the synth. */
+    private final ScheduledThreadPoolExecutor releaser = new ScheduledThreadPoolExecutor(1, r -> {
+        Thread t = new Thread(r, "FM_ScoreReleaser");
+        t.setDaemon(true);
+        return t;
+    });
+    private final List<ScheduledFuture<?>> pendingReleases = new ArrayList<>();
     private boolean sustain = false;
     volatile int SoundsLoaded;
     CountDownLatch SoundsLoadedCDL = new CountDownLatch(1);
@@ -167,34 +177,76 @@ public class FM_ScorePlayer {
             if (showProgress && score.score != null) score.score.ProgressAdvance();
 
             if (in_legato || (!isEnd && n.legato)) {
-                if (n.audioIntInLegato > 0) soundPlayer.playKey(n.audioIntInLegato, n.NextPause);
+                if (n.audioIntInLegato > 0) scoreKeyOn(n.audioIntInLegato, n.NextPause);
                 if (n.audioIntInLegato == 0)
-                    n.audioTrackInLegato.Play(n.playDurationInTie, n.NextPause);
+                    scoreMixed(n.audioTrackInLegato, n.keysInLegato, n.durationsInLegato, n.playDurationInTie, n.NextPause);
                 lastDuration = n.playDurationInTie - n.pauseDuration;
             } else {
                 if (n.audioIntOutsideLegato > 0)
-                    soundPlayer.playKey(n.audioIntOutsideLegato, n.NextPause);
+                    scoreKeyOn(n.audioIntOutsideLegato, n.NextPause);
                 if (n.audioIntOutsideLegato == 0)
-                    n.audioTrackOutsideLegato.Play(n.playDurationOutsideTie, n.NextPause);
+                    scoreMixed(n.audioTrackOutsideLegato, n.keysOutsideLegato, n.durationsOutsideLegato, n.playDurationOutsideTie, n.NextPause);
                 lastDuration = n.playDurationOutsideTie - n.pauseDuration;
             }
             FM_SoundPool.CustomDelay(n.pauseDuration, false);
             if (in_legato || (!isEnd && n.legato)) {
-                if (n.audioIntInLegato > 0) soundPlayer.stopKey(n.audioIntInLegato);
+                if (n.audioIntInLegato > 0) scoreKeyOff(n.audioIntInLegato);
             } else {
-                if (n.audioIntOutsideLegato > 0) soundPlayer.stopKey(n.audioIntOutsideLegato);
+                if (n.audioIntOutsideLegato > 0) scoreKeyOff(n.audioIntOutsideLegato);
             }
             in_legato = n.legato;
         }
         FM_SoundPool.CustomDelay(lastDuration, false);
         soundPlayer.StopAllSound();
+        silenceSynth();
         if (showProgress && score.score != null) score.score.ProgressReset();
         FM_SoundPool.playing = false;
     }
 
+    /** Score playback note-on: the SoundFont synth when a GM instrument is selected, else the piano samples. */
+    private void scoreKeyOn(int key, boolean nextPause) {
+        if (instrumentProgram >= 0 && synth != null) synth.playKey(key, 1f);
+        else soundPlayer.playKey(key, nextPause);
+    }
+
+    private void scoreKeyOff(int key) {
+        if (instrumentProgram >= 0 && synth != null) synth.stopKey(key);
+        else soundPlayer.stopKey(key);
+    }
+
+    /**
+     * Score playback of a chord or tied note. The piano plays the pre-mixed sample track; a GM instrument
+     * cannot use it (it is mixed from the piano recordings), so each key is started on the synth and
+     * released after its own duration.
+     */
+    private void scoreMixed(FM_AudioTrack track, int[] keys, int[] durationsMs, long playDuration, boolean nextPause) {
+        if (instrumentProgram < 0 || synth == null) {
+            track.Play(playDuration, nextPause);
+            return;
+        }
+        for (int i = 0; i < keys.length; i++) {
+            final int key = keys[i];
+            if (key <= 0) continue;
+            synth.playKey(key, 1f);
+            ScheduledFuture<?> release = releaser.schedule(() -> synth.stopKey(key), durationsMs[i], TimeUnit.MILLISECONDS);
+            synchronized (pendingReleases) {
+                pendingReleases.add(release);
+            }
+        }
+    }
+
+    /** Stops every synth note and drops the releases still waiting, so they cannot cut a later playback. */
+    private void silenceSynth() {
+        synchronized (pendingReleases) {
+            for (ScheduledFuture<?> f : pendingReleases) f.cancel(false);
+            pendingReleases.clear();
+        }
+        if (synth != null) synth.allNotesOff();
+    }
+
     public void StopPlaying() {
         soundPlayer.StopAllSound();
-        if (synth != null) synth.allNotesOff();
+        silenceSynth();
     }
 
 

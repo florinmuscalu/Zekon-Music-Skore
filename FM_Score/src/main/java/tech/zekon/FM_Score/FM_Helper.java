@@ -243,6 +243,10 @@ class FM_Helper {
             n.pauseDuration = Collections.min(voice_duration.values());
             n.playDurationInTie = Collections.max(durationsInTie);
             n.playDurationOutsideTie = Collections.max(durationsOutsideTie);
+            n.keysInLegato = tracksInTie.stream().mapToInt(Integer::intValue).toArray();
+            n.durationsInLegato = durationsInTie.stream().mapToInt(Integer::intValue).toArray();
+            n.keysOutsideLegato = tracksOutsideTie.stream().mapToInt(Integer::intValue).toArray();
+            n.durationsOutsideLegato = durationsOutsideTie.stream().mapToInt(Integer::intValue).toArray();
             if (!is_pause) {
                 int track_count = 0;
                 int track = -1;
